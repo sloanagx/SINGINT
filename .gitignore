@@ -32,3 +32,8 @@ htmlcov/
 
 # Visual Studio Code
 .vscode/
+
+# Python packaging
+*.egg-info/
+build/
+dist/
