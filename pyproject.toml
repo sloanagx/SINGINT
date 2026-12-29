@@ -8,7 +8,8 @@ version = "0.1.0"
 description = "Automated singing detection and moderation assistance for DBS."
 requires-python = ">=3.13"
 dependencies = [
-     "python-dotenv>=1.1,<2.0",
+    "discord.py>=2.7.1,<3.0",
+    "python-dotenv>=1.1,<2.0",
 ]
 
 [tool.setuptools.packages.find]

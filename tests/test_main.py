@@ -1,5 +1,6 @@
 """Tests for the SINGINT application entry point."""
 
+import discord
 import unittest
 from contextlib import redirect_stderr
 from importlib.metadata import version
@@ -32,6 +33,10 @@ class TestMain(unittest.TestCase):
         logging_patch = patch("singint.__main__.configure_logging")
         self.mock_logging = logging_patch.start()
         self.addCleanup(logging_patch.stop)
+
+        client_patch = patch("singint.__main__.SingintClient")
+        self.mock_client = client_patch.start()
+        self.addCleanup(client_patch.stop)
 
     def test_successful_startup(self) -> None:
         """Ensure successful initialization returns zero."""
@@ -103,6 +108,70 @@ class TestMain(unittest.TestCase):
 
         self.assertNotIn("FAKE_TOKEN", "\n".join(logs.output))
 
+    def test_client_initialization(self) -> None:
+        """Ensure the Discord client receives validated configuration."""
+        with self.assertLogs("singint", level="INFO"):
+            main()
+
+        self.mock_client.assert_called_once_with(self.config)
+
+    def test_client_connection(self) -> None:
+        """Ensure the client receives the correct connection settings."""
+        with self.assertLogs("singint", level="INFO"):
+            result = main()
+
+        self.mock_client.return_value.run.assert_called_once_with(
+            "FAKE_TOKEN",
+            reconnect=True,
+            log_handler=None,
+        )
+        self.assertEqual(result, 0)
+
+    def test_authentication_failure(self) -> None:
+        """Ensure invalid credentials produce a controlled failure."""
+        self.mock_client.return_value.run.side_effect = (
+            discord.LoginFailure("Invalid token")
+        )
+
+        with self.assertLogs("singint", level="ERROR") as logs:
+            result = main()
+
+        self.assertEqual(result, 1)
+        self.assertIn("Discord authentication failed", logs.output[0])
+
+    def test_missing_privileged_intents(self) -> None:
+        """Ensure missing gateway intents produce a controlled failure."""
+        self.mock_client.return_value.run.side_effect = (
+            discord.PrivilegedIntentsRequired(None)
+        )
+
+        with self.assertLogs("singint", level="ERROR") as logs:
+            result = main()
+
+        self.assertEqual(result, 1)
+        self.assertIn("gateway intents are disabled", logs.output[0])
+
+    def test_connection_failure(self) -> None:
+        """Ensure connection errors produce a controlled failure."""
+        self.mock_client.return_value.run.side_effect = OSError(
+            "Connection failed"
+        )
+
+        with self.assertLogs("singint", level="ERROR") as logs:
+            result = main()
+
+        self.assertEqual(result, 1)
+        self.assertIn("Discord connection failed", logs.output[0])
+
+    def test_shutdown_logging(self) -> None:
+        """Ensure normal shutdown is logged."""
+        with self.assertLogs("singint", level="INFO") as logs:
+            main()
+
+        self.assertIn(
+            "SINGINT shutdown complete",
+            "\n".join(logs.output),
+        )
 
 if __name__ == "__main__":
     unittest.main()
