@@ -7,7 +7,9 @@ name = "singint"
 version = "0.1.0"
 description = "Automated singing detection and moderation assistance for DBS."
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+     "python-dotenv>=1.1,<2.0",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
