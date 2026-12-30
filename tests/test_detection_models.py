@@ -1,10 +1,15 @@
 """Tests for SINGINT detection data models."""
 
 import unittest
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
+from datetime import datetime, timezone
 
-from singint.detection.models import LyricCandidate, MatchResult, Song
-
+from singint.detection.models import (
+    ContextMessage,
+    LyricCandidate,
+    MatchResult,
+    Song,
+)
 
 class TestDetectionModels(unittest.TestCase):
     """Verify detection model behavior and validation."""
@@ -68,6 +73,66 @@ class TestDetectionModels(unittest.TestCase):
         result = MatchResult(self.candidate, 95.5)
         self.assertNotIn(self.candidate.text, repr(result))
 
+class TestContextMessage(unittest.TestCase):
+    """Verify contextual message validation and normalization."""
+
+    def setUp(self) -> None:
+        self.message = ContextMessage(
+            message_id=1001,
+            channel_id=2001,
+            author_id=3001,
+            timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            text="SILVER 🎶 LANTERNS!!!",
+        )
+
+    def test_message_metadata(self) -> None:
+        self.assertEqual(self.message.message_id, 1001)
+        self.assertEqual(self.message.channel_id, 2001)
+        self.assertEqual(self.message.author_id, 3001)
+
+    def test_text_normalization(self) -> None:
+        self.assertEqual(self.message.text, "silver lanterns")
+
+    def test_text_hidden_from_repr(self) -> None:
+        self.assertNotIn(self.message.text, repr(self.message))
+
+    def test_message_immutability(self) -> None:
+        with self.assertRaises(FrozenInstanceError):
+            self.message.text = "Modified message"
+
+    def test_invalid_message_id(self) -> None:
+        for value in (0, -1):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    replace(self.message, message_id=value)
+
+    def test_invalid_channel_id(self) -> None:
+        for value in (0, -1):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    replace(self.message, channel_id=value)
+
+    def test_invalid_author_id(self) -> None:
+        for value in (0, -1):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    replace(self.message, author_id=value)
+
+    def test_naive_timestamp_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            replace(self.message, timestamp=datetime(2026, 1, 1))
+
+    def test_aware_timestamp_preserved(self) -> None:
+        self.assertEqual(
+            self.message.timestamp,
+            datetime(2026, 1, 1, tzinfo=timezone.utc),
+        )
+
+    def test_empty_normalized_text_rejected(self) -> None:
+        for text in ("", "   ", "!!!", "🎶🎤", "\n\t"):
+            with self.subTest(text=text):
+                with self.assertRaises(ValueError):
+                    replace(self.message, text=text)
 
 if __name__ == "__main__":
     unittest.main()

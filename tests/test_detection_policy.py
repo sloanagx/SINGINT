@@ -135,6 +135,109 @@ class TestDetectionPolicy(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     DetectionPolicy(suppress_common_phrases=value)
 
+    def test_buffer_policy_defaults(self) -> None:
+        policy = DetectionPolicy()
+
+        self.assertEqual(policy.max_buffered_messages, 25)
+        self.assertEqual(policy.max_fragments, 4)
+
+    def test_custom_buffer_policy(self) -> None:
+        policy = DetectionPolicy(
+            max_buffered_messages=50,
+            max_fragments=8,
+        )
+
+        self.assertEqual(policy.max_buffered_messages, 50)
+        self.assertEqual(policy.max_fragments, 8)
+
+    def test_invalid_buffer_capacity(self) -> None:
+        for value in (1, 0, -1):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    DetectionPolicy(max_buffered_messages=value)
+
+    def test_invalid_fragment_limit(self) -> None:
+        for value in (1, 0, -1):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    DetectionPolicy(max_fragments=value)
+
+    def test_fragments_exceed_buffer_capacity(self) -> None:
+        with self.assertRaises(ValueError):
+            DetectionPolicy(
+                max_buffered_messages=3,
+                max_fragments=5,
+            )
+
+    def test_sequential_matches_exceed_capacity(self) -> None:
+        with self.assertRaises(ValueError):
+            DetectionPolicy(
+                max_buffered_messages=5,
+                min_sequential_matches=6,
+            )
+
+    def test_minimum_buffer_boundaries(self) -> None:
+        policy = DetectionPolicy(
+            max_buffered_messages=2,
+            max_fragments=2,
+            min_sequential_matches=2,
+        )
+
+        self.assertEqual(policy.max_buffered_messages, 2)
+        self.assertEqual(policy.max_fragments, 2)
+
+    def test_attribution_defaults(self) -> None:
+        policy = DetectionPolicy()
+
+        self.assertEqual(policy.min_contribution_improvement, 5.0)
+        self.assertEqual(policy.min_participant_matching_words, 2)
+        self.assertIs(policy.resolve_overlapping_matches, True)
+
+    def test_custom_attribution_policy(self) -> None:
+        policy = DetectionPolicy(
+            min_contribution_improvement=10.0,
+            min_participant_matching_words=3,
+            resolve_overlapping_matches=False,
+        )
+
+        self.assertEqual(policy.min_contribution_improvement, 10.0)
+        self.assertEqual(policy.min_participant_matching_words, 3)
+        self.assertIs(policy.resolve_overlapping_matches, False)
+
+    def test_invalid_contribution_improvement(self) -> None:
+        for value in (-1.0, 100.1, float("inf"), float("nan")):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    DetectionPolicy(
+                        min_contribution_improvement=value
+                    )
+
+    def test_contribution_improvement_boundaries(self) -> None:
+        for value in (0.0, 100.0):
+            with self.subTest(value=value):
+                policy = DetectionPolicy(
+                    min_contribution_improvement=value
+                )
+                self.assertEqual(
+                    policy.min_contribution_improvement,
+                    value,
+                )
+
+    def test_invalid_participant_matching_words(self) -> None:
+        for value in (0, -1):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    DetectionPolicy(
+                        min_participant_matching_words=value
+                    )
+
+    def test_invalid_overlap_resolution_setting(self) -> None:
+        for value in ("true", "false", 1, 0, None):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    DetectionPolicy(
+                        resolve_overlapping_matches=value
+                    )
 
 if __name__ == "__main__":
     unittest.main()
