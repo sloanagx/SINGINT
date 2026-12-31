@@ -12,6 +12,7 @@ class Song:
 
     title: str
     artist: str
+    song_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

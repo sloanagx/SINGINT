@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "songs": [
+    {
+      "id": "dev-001",
+      "title": "Silver Lanterns",
+      "artist": "Example Artist",
+      "lines": [
+        "Silver lanterns cross the sky",
+        "Crimson rivers wander by",
+        "Paper mountains touch the moon",
+        "Copper shadows fade at noon",
+        "Golden feathers drift through rain",
+        "Silver lanterns rise again"
+      ]
+    },
+    {
+      "id": "dev-002",
+      "title": "Midnight Circuit",
+      "artist": "Static Avenue",
+      "lines": [
+        "Neon signals flood the midnight circuit",
+        "Electric echoes travel underground",
+        "Broken satellites remember everything",
+        "Digital thunder shakes the sleeping city",
+        "Every frequency carries another secret",
+        "We disappear beneath the static"
+      ]
+    },
+    {
+      "id": "dev-003",
+      "title": "Tomorrow Morning",
+      "artist": "Westbridge",
+      "lines": [
+        "What are we doing tomorrow",
+        "I will be right back",
+        "How are you doing today",
+        "I don't know what happened",
+        "Let me know what you think",
+        "The morning train forgot my name"
+      ]
+    },
+    {
+      "id": "dev-004",
+      "title": "Echo Chamber",
+      "artist": "The Hollow Keys",
+      "lines": [
+        "Echo echo through the hallway",
+        "Round and round and round again",
+        "Follow the sound follow the sound",
+        "Every whisper finds another whisper",
+        "Stay stay stay beside the doorway",
+        "The empty room remembers every voice"
+      ]
+    },
+    {
+      "id": "dev-005",
+      "title": "Copper Horizon",
+      "artist": "Northern Meridian",
+      "lines": [
+        "Silver lanterns light the harbor",
+        "Crimson rivers meet the ocean",
+        "Paper mountains hide the sunrise",
+        "Copper shadows stretch across the water",
+        "Golden feathers fall beneath the stars",
+        "The distant horizon calls us home"
+      ]
+    }
+  ]
+}
