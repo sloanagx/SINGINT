@@ -683,13 +683,14 @@ class TestSingintClient(unittest.IsolatedAsyncioTestCase):
     async def test_live_standalone_detection(self) -> None:
         """Use the development catalog without exposing message text or user IDs."""
         await self.client.setup_hook()
+        self.enterContext(patch.object(self.client, "_send_alert"))
         self.client.monitoring_ready = True
         message = self._create_test_message()
         message.content = "Silver lanterns cross the sky"
         with self.assertLogs("singint.bot", level="INFO") as logs:
             await self.client.on_message(message)
 
-        self.assertEqual(len(logs.output), 1)
+        self.assertEqual(len(logs.output), 2)
         entry = logs.output[0]
         self.assertIn("type=standalone", entry)
         self.assertIn("song=Silver Lanterns", entry)
@@ -701,6 +702,7 @@ class TestSingintClient(unittest.IsolatedAsyncioTestCase):
     async def test_live_fragments(self) -> None:
         """Distinguish one author from two qualifying participants."""
         await self.client.setup_hook()
+        self.enterContext(patch.object(self.client, "_send_alert"))
         self.client.monitoring_ready = True
         for author, kind, count in ((3001, "fragmented", 1), (3002, "collaborative", 2)):
             with self.subTest(kind=kind):
@@ -715,9 +717,10 @@ class TestSingintClient(unittest.IsolatedAsyncioTestCase):
                     await self.client.on_message(first)
                 with self.assertLogs("singint.bot", level="INFO") as logs:
                     await self.client.on_message(second)
-                self.assertEqual(len(logs.output), 1)
-                self.assertIn(f"type={kind}", logs.output[0])
-                self.assertIn(f"participants={count}", logs.output[0])
+                detections = [line for line in logs.output if "Potential singing detected" in line]
+                self.assertEqual(len(detections), 1)
+                self.assertIn(f"type={kind}", detections[0])
+                self.assertIn(f"participants={count}", detections[0])
 
     async def test_live_filter_before_pipeline(self) -> None:
         """Keep suspended, unauthorized and non-text messages out of context."""

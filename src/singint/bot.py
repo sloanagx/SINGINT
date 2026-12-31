@@ -1,15 +1,20 @@
 """Discord client integration for SINGINT."""
 
+import asyncio
 import logging
 from pathlib import Path
-import discord
 
+import aiohttp
+import discord
 from discord.ext import tasks
+
+from singint.alert_suppression import AlertDecision, AlertSuppressionManager
+from singint.alerts import build_detection_alert
 from singint.config import Config
 from singint.detection.catalog import load_catalog
 from singint.detection.engine import DetectionEngine
 from singint.detection.models import ContextMessage
-from singint.detection.pipeline import DetectionPipeline
+from singint.detection.pipeline import DetectionPipeline, DetectionResult
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +39,8 @@ class SingintClient(discord.Client):
         )
 
         self.config = config
+        self._alerts = AlertSuppressionManager()
+        self._pending_alerts: set[asyncio.Task[None]] = set()
         self.monitoring_ready = False
         self.pipeline: DetectionPipeline | None = None
 
@@ -68,12 +75,15 @@ class SingintClient(discord.Client):
     @tasks.loop(seconds=1.0)
     async def _expire_context(self) -> None:
         """Periodically discard expired conversational context."""
+        self._alerts.expire()
         if self.pipeline is not None:
             self.pipeline.expire()
 
     def _suspend_monitoring(self) -> None:
         """Disable monitoring and discard retained context."""
         self.monitoring_ready = False
+        for task in self._pending_alerts:
+            task.cancel()
 
         if self.pipeline is not None:
             self.pipeline.clear()
@@ -83,6 +93,9 @@ class SingintClient(discord.Client):
         self._expire_context.cancel()
         self._suspend_monitoring()
 
+        if self._pending_alerts:
+            await asyncio.gather(*self._pending_alerts, return_exceptions=True)
+        self._alerts = AlertSuppressionManager()
         await super().close()
 
     def _get_authorized_guild(self) -> discord.Guild | None:
@@ -131,34 +144,40 @@ class SingintClient(discord.Client):
         guild: discord.Guild,
     ) -> bool:
         """Validate the moderation alert channel and permissions."""
+        if self._alert_destination(guild) is None:
+            return False
+        logger.info("Alert channel verified")
+        return True
+
+    def _alert_destination(self, guild: discord.Guild) -> discord.TextChannel | None:
+        """Resolve and validate the exact channel used for delivery."""
         channel_id = self.config.discord_alert_channel_id
 
         if channel_id in self.config.discord_monitored_channel_ids:
             logger.error("Alert channel cannot be monitored")
-            return False
+            return None
 
         channel = guild.get_channel(channel_id)
 
         if not isinstance(channel, discord.TextChannel):
             logger.error("Alert channel is missing or invalid")
-            return False
+            return None
 
         permissions = channel.permissions_for(guild.me)
 
         if not permissions.view_channel:
             logger.error("Missing View Channel permission for alerts")
-            return False
+            return None
 
         if not permissions.send_messages:
             logger.error("Missing Send Messages permission for alerts")
-            return False
+            return None
 
         if not permissions.embed_links:
             logger.error("Missing Embed Links permission for alerts")
-            return False
+            return None
 
-        logger.info("Alert channel verified")
-        return True
+        return channel
 
     def _should_process_message(
         self,
@@ -319,7 +338,7 @@ class SingintClient(discord.Client):
         self._refresh_monitoring_readiness()
 
     async def on_message(self, message: discord.Message) -> None:
-        """Analyze eligible messages and log detection metadata only."""
+        """Analyze eligible messages and submit detections for human review."""
         if not self._should_process_message(message):
             return
 
@@ -343,7 +362,20 @@ class SingintClient(discord.Client):
             # Emoji and punctuation can normalize to empty text.
             return
 
-        for result in self.pipeline.process_message(context):
+        results = self.pipeline.process_message(context)
+        if not results:
+            return
+
+        task = asyncio.create_task(self._deliver_alerts(results))
+        self._pending_alerts.add(task)
+        try:
+            await task
+        finally:
+            self._pending_alerts.discard(task)
+
+    async def _deliver_alerts(self, results: tuple[DetectionResult, ...]) -> None:
+        """Keep the detection batch cancellable during monitoring suspension."""
+        for result in results:
             candidate = result.match.candidate
             logger.info(
                 "Potential singing detected | type=%s | channel=%d | "
@@ -356,3 +388,48 @@ class SingintClient(discord.Client):
                 result.match.score,
                 len(result.participant_ids),
             )
+            try:
+                decision = await self._alerts.deliver(
+                    result, lambda: self._send_alert(result)
+                )
+            except (discord.DiscordException, aiohttp.ClientError, OSError, ValueError) as error:
+                logger.error("Alert delivery failed (%s)", type(error).__name__)
+                continue
+
+            if decision is AlertDecision.ALLOW:
+                logger.info("Moderation alert delivered")
+            else:
+                logger.debug("Moderation alert suppressed (%s)", decision.value)
+
+    async def _send_alert(self, result: DetectionResult) -> None:
+        """Recheck authorization after waiting for the suppression lock."""
+        if (
+            not self.monitoring_ready
+            or self.is_closed()
+            or result.channel_id not in self.config.discord_monitored_channel_ids
+        ):
+            raise PermissionError
+
+        guild = self._get_authorized_guild()
+        if guild is None or guild.id != self.config.discord_guild_id or guild.me is None:
+            raise PermissionError
+
+        source = guild.get_channel(result.channel_id)
+        if (
+            not isinstance(source, discord.TextChannel)
+            or source.id != result.channel_id
+            or source.guild.id != guild.id
+            or not source.permissions_for(guild.me).view_channel
+        ):
+            raise PermissionError
+
+        channel = self._alert_destination(guild)
+        if (
+            channel is None
+            or channel.id != self.config.discord_alert_channel_id
+            or channel.guild.id != guild.id
+        ):
+            raise PermissionError
+
+        embed = build_detection_alert(result, guild.id, test_mode=self.config.test_mode)
+        await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
