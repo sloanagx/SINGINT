@@ -2,6 +2,7 @@
 
 import unittest
 from dataclasses import replace
+from datetime import UTC, datetime
 from unittest.mock import Mock, patch
 
 import discord
@@ -276,11 +277,14 @@ class TestSingintClient(unittest.IsolatedAsyncioTestCase):
     def _create_test_message(self) -> Mock:
         """Create an eligible human message in a monitored channel."""
         message = Mock(spec=discord.Message)
+        message.id = 1001
+        message.created_at = datetime.now(UTC)
         message.guild = Mock(spec=discord.Guild)
         message.guild.id = self.config.discord_guild_id
         message.channel = Mock(spec=discord.TextChannel)
         message.channel.id = self.config.discord_monitored_channel_ids[0]
         message.author = Mock(spec=discord.Member)
+        message.author.id = 3001
         message.author.bot = False
         message.webhook_id = None
         message.content = "This is a test message."
@@ -675,6 +679,58 @@ class TestSingintClient(unittest.IsolatedAsyncioTestCase):
             logs.output,
             [f"DEBUG:singint.bot:Eligible message received in channel {message.channel.id}"],
         )
+
+    async def test_live_standalone_detection(self) -> None:
+        """Use the development catalog without exposing message text or user IDs."""
+        await self.client.setup_hook()
+        self.client.monitoring_ready = True
+        message = self._create_test_message()
+        message.content = "Silver lanterns cross the sky"
+        with self.assertLogs("singint.bot", level="INFO") as logs:
+            await self.client.on_message(message)
+
+        self.assertEqual(len(logs.output), 1)
+        entry = logs.output[0]
+        self.assertIn("type=standalone", entry)
+        self.assertIn("song=Silver Lanterns", entry)
+        self.assertIn("similarity=100.00", entry)
+        self.assertNotIn(message.content.lower(), entry.lower())
+        self.assertNotIn(str(message.author.id), entry)
+        message.channel.send.assert_not_called()
+
+    async def test_live_fragments(self) -> None:
+        """Distinguish one author from two qualifying participants."""
+        await self.client.setup_hook()
+        self.client.monitoring_ready = True
+        for author, kind, count in ((3001, "fragmented", 1), (3002, "collaborative", 2)):
+            with self.subTest(kind=kind):
+                self.client.pipeline.clear()
+                first = self._create_test_message()
+                first.content = "Silver lanterns"
+                second = self._create_test_message()
+                second.id = 1002
+                second.author.id = author
+                second.content = "cross the sky"
+                with self.assertNoLogs("singint.bot", level="INFO"):
+                    await self.client.on_message(first)
+                with self.assertLogs("singint.bot", level="INFO") as logs:
+                    await self.client.on_message(second)
+                self.assertEqual(len(logs.output), 1)
+                self.assertIn(f"type={kind}", logs.output[0])
+                self.assertIn(f"participants={count}", logs.output[0])
+
+    async def test_live_filter_before_pipeline(self) -> None:
+        """Keep suspended, unauthorized and non-text messages out of context."""
+        self.client.pipeline = Mock()
+        message = self._create_test_message()
+        await self.client.on_message(message)
+        self.client.monitoring_ready = True
+        message.author.bot = True
+        await self.client.on_message(message)
+        message.author.bot = False
+        message.content = "🎶!!!"
+        await self.client.on_message(message)
+        self.client.pipeline.process_message.assert_not_called()
 
     async def test_on_message_ignores_alert_channel(self) -> None:
         """Keep alert-channel messages out of diagnostic logs."""

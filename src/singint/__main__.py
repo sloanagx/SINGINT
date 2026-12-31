@@ -8,6 +8,7 @@ import discord
 
 from singint.bot import SingintClient
 from singint.config import ConfigurationError, load_config
+from singint.detection.catalog import CatalogError
 from singint.logging_config import configure_logging
 
 
@@ -51,6 +52,10 @@ def main() -> int:
             reconnect=True,
             log_handler=None,
         )
+
+    except CatalogError as error:
+        logger.error("Detection catalog initialization failed: %s", error)
+        return 1
     except discord.LoginFailure:
         logger.error("Discord authentication failed")
         return 1

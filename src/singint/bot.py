@@ -1,11 +1,15 @@
 """Discord client integration for SINGINT."""
 
-from email.mime import message
 import logging
-
+from pathlib import Path
 import discord
 
+from discord.ext import tasks
 from singint.config import Config
+from singint.detection.catalog import load_catalog
+from singint.detection.engine import DetectionEngine
+from singint.detection.models import ContextMessage
+from singint.detection.pipeline import DetectionPipeline
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +35,55 @@ class SingintClient(discord.Client):
 
         self.config = config
         self.monitoring_ready = False
+        self.pipeline: DetectionPipeline | None = None
+
+    async def setup_hook(self) -> None:
+        """Initialize the detection engine before gateway events."""
+        catalog_path = (
+            Path(__file__).resolve().parents[2]
+            / "data"
+            / "development"
+            / "catalog.json"
+        )
+
+        catalog = load_catalog(catalog_path)
+        engine = DetectionEngine(catalog)
+
+        self.pipeline = DetectionPipeline(
+            engine=engine,
+            channel_ids=self.config.discord_monitored_channel_ids,
+        )
+
+        logger.info(
+            "Detection catalog loaded: %d songs, %d references",
+            len(catalog.songs),
+            len(catalog.candidates),
+        )
+
+        logger.info("Detection pipeline initialized")
+
+        self._expire_context.start()
+        logger.info("Automatic context expiration started")
+
+    @tasks.loop(seconds=1.0)
+    async def _expire_context(self) -> None:
+        """Periodically discard expired conversational context."""
+        if self.pipeline is not None:
+            self.pipeline.expire()
+
+    def _suspend_monitoring(self) -> None:
+        """Disable monitoring and discard retained context."""
+        self.monitoring_ready = False
+
+        if self.pipeline is not None:
+            self.pipeline.clear()
+
+    async def close(self) -> None:
+        """Stop background tasks and release detection resources."""
+        self._expire_context.cancel()
+        self._suspend_monitoring()
+
+        await super().close()
 
     def _get_authorized_guild(self) -> discord.Guild | None:
         """Retrieve the configured Discord server if available."""
@@ -140,7 +193,7 @@ class SingintClient(discord.Client):
 
     def _refresh_monitoring_readiness(self) -> None:
         """Revalidate server and channel access before monitoring."""
-        self.monitoring_ready = False
+        self._suspend_monitoring()
 
         guild = self._get_authorized_guild()
 
@@ -165,7 +218,7 @@ class SingintClient(discord.Client):
 
     async def on_disconnect(self) -> None:
         """Suspend monitoring when Discord disconnects."""
-        self.monitoring_ready = False
+        self._suspend_monitoring()
         logger.warning("Discord client disconnected")
 
     async def on_resumed(self) -> None:
@@ -209,7 +262,7 @@ class SingintClient(discord.Client):
         if not self._is_configured_channel(channel.id):
             return
 
-        self.monitoring_ready = False
+        self._suspend_monitoring()
         logger.error(
             "Configured channel %d deleted; monitoring suspended",
             channel.id,
@@ -266,7 +319,7 @@ class SingintClient(discord.Client):
         self._refresh_monitoring_readiness()
 
     async def on_message(self, message: discord.Message) -> None:
-        """Receive and filter incoming Discord messages."""
+        """Analyze eligible messages and log detection metadata only."""
         if not self._should_process_message(message):
             return
 
@@ -274,3 +327,32 @@ class SingintClient(discord.Client):
             "Eligible message received in channel %d",
             message.channel.id,
         )
+
+        if self.pipeline is None:
+            return
+
+        try:
+            context = ContextMessage(
+                message_id=message.id,
+                channel_id=message.channel.id,
+                author_id=message.author.id,
+                timestamp=message.created_at,
+                text=message.content,
+            )
+        except ValueError:
+            # Emoji and punctuation can normalize to empty text.
+            return
+
+        for result in self.pipeline.process_message(context):
+            candidate = result.match.candidate
+            logger.info(
+                "Potential singing detected | type=%s | channel=%d | "
+                "song=%s | artist=%s | line=%d | similarity=%.2f | participants=%d",
+                result.detection_type.value,
+                result.channel_id,
+                candidate.song.title,
+                candidate.song.artist,
+                candidate.line_index + 1,
+                result.match.score,
+                len(result.participant_ids),
+            )
