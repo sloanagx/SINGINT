@@ -15,6 +15,7 @@ class Config:
     discord_monitored_channel_ids: tuple[int, ...]
     test_mode: bool = True
     log_level: str = "INFO"
+    catalog_path: str | None = None
 
 class ConfigurationError(ValueError):
     """Raised when application configuration is invalid."""
@@ -121,6 +122,7 @@ def load_config() -> Config:
             os.getenv("SINGINT_TEST_MODE", "true"),
             "SINGINT_TEST_MODE",
         ),
+        catalog_path=os.getenv("SINGINT_CATALOG_PATH", "").strip() or None,
         log_level=_parse_log_level(
             os.getenv("SINGINT_LOG_LEVEL", "INFO"),
             "SINGINT_LOG_LEVEL",

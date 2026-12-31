@@ -6,11 +6,9 @@ from singint.detection.attribution import (
     ParticipantEvidence,
     select_eligible_participants,
 )
+from singint.detection.assembler import assemble_phrases
 from singint.detection.catalog import ReferenceCatalog
-from singint.detection.contextual_matcher import (
-    ContextualMatch,
-    match_context,
-)
+from singint.detection.contextual_matcher import ContextualMatch
 from singint.detection.distinctiveness import evaluate_distinctiveness
 from singint.detection.evidence import (
     StandaloneEvidence,
@@ -19,7 +17,7 @@ from singint.detection.evidence import (
 from singint.detection.models import ContextMessage
 from singint.detection.policy import DetectionPolicy
 from singint.detection.resolver import resolve_overlaps
-from singint.detection.search import search_catalog
+from singint.detection.search import scored_candidates, search_catalog
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,15 +78,17 @@ class DetectionEngine:
         if len(messages) < 2:
             return ()
 
-        matches: list[ContextualMatch] = []
-
-        for candidate in self.catalog.candidates:
-            matches.extend(
-                match_context(messages, candidate, self.policy)
-            )
+        # Assemble once per message and preserve candidate order for tied scores.
+        hits: list[tuple[int, ContextualMatch]] = []
+        for phrase in assemble_phrases(messages, self.policy):
+            for index, match in scored_candidates(
+                phrase.text, self.catalog, self.policy.min_contextual_similarity
+            ):
+                hits.append((index, ContextualMatch(phrase, match)))
+        hits.sort(key=lambda hit: (hit[0], -hit[1].match.score))
 
         resolved = resolve_overlaps(
-            tuple(matches),
+            tuple(match for _, match in hits),
             self.policy,
         )
 

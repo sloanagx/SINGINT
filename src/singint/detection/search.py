@@ -1,9 +1,21 @@
 """Reference catalog searching for SINGINT."""
 
+from rapidfuzz import fuzz, process
+
 from singint.detection.catalog import ReferenceCatalog
-from singint.detection.matcher import match_candidate
 from singint.detection.models import MatchResult
 from singint.detection.normalizer import normalize_text
+
+
+def scored_candidates(message: str, catalog: ReferenceCatalog, minimum_score: float):
+    """Yield catalog positions and scores in input order using RapidFuzz."""
+    query = normalize_text(message)
+    if not query:
+        return
+    for _, score, index in process.extract_iter(
+        query, catalog.normalized, scorer=fuzz.ratio, score_cutoff=minimum_score
+    ):
+        yield index, MatchResult(catalog.candidates[index], score)
 
 
 def search_catalog(
@@ -17,20 +29,10 @@ def search_catalog(
             "Minimum search score must be between 0 and 100."
         )
 
-    if not normalize_text(message):
-        return ()
-
-    results: list[MatchResult] = []
-
-    for candidate in catalog.candidates:
-        result = match_candidate(message, candidate)
-
-        if result.score > 0.0 and result.score >= minimum_score:
-            results.append(result)
-
-    results.sort(
-        key=lambda result: result.score,
-        reverse=True,
-    )
-
+    results = [
+        result
+        for _, result in scored_candidates(message, catalog, minimum_score)
+        if result.score > 0
+    ]
+    results.sort(key=lambda result: result.score, reverse=True)
     return tuple(results)

@@ -1,7 +1,7 @@
 """Reference catalog loading and validation for SINGINT."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from singint.detection.models import LyricCandidate, Song
@@ -22,6 +22,13 @@ class ReferenceCatalog:
     schema_version: int
     songs: tuple[Song, ...]
     candidates: tuple[LyricCandidate, ...]
+    normalized: tuple[str, ...] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        references = tuple(normalize_text(item.text) for item in self.candidates)
+        if not all(references):
+            raise CatalogError("Reference lines must contain analyzable text.")
+        object.__setattr__(self, "normalized", references)
 
 
 def _required_string(entry: dict, key: str) -> str:
@@ -43,7 +50,7 @@ def load_catalog(path: Path) -> ReferenceCatalog:
         data = json.loads(content)
     except OSError as error:
         raise CatalogError("Unable to read reference catalog.") from error
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+    except (ValueError, RecursionError) as error:
         raise CatalogError("Invalid catalog encoding or JSON.") from error
 
     if not isinstance(data, dict):
@@ -95,7 +102,7 @@ def load_catalog(path: Path) -> ReferenceCatalog:
         songs.append(song)
 
         for index, line in enumerate(lines):
-            if not isinstance(line, str) or not normalize_text(line):
+            if not isinstance(line, str):
                 raise CatalogError(
                     "Reference lines must contain analyzable text."
                 )

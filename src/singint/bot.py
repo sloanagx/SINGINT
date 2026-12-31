@@ -11,7 +11,7 @@ from discord.ext import tasks
 from singint.alert_suppression import AlertDecision, AlertSuppressionManager
 from singint.alerts import build_detection_alert
 from singint.config import Config
-from singint.detection.catalog import load_catalog
+from singint.detection.catalog import CatalogError, load_catalog
 from singint.detection.engine import DetectionEngine
 from singint.detection.models import ContextMessage
 from singint.detection.pipeline import DetectionPipeline, DetectionResult
@@ -27,6 +27,12 @@ def create_intents() -> discord.Intents:
     intents.message_content = True
 
     return intents
+
+def _catalog_version(path: Path) -> tuple[int, int, int]:
+    """Detect atomic replacement and in-place edits."""
+    info = path.stat()
+    return info.st_ino, info.st_mtime_ns, info.st_size
+
 
 class SingintClient(discord.Client):
     """Discord client responsible for SINGINT operations."""
@@ -44,29 +50,56 @@ class SingintClient(discord.Client):
         self.monitoring_ready = False
         self.pipeline: DetectionPipeline | None = None
 
-    async def setup_hook(self) -> None:
-        """Initialize the detection engine before gateway events."""
-        catalog_path = (
-            Path(__file__).resolve().parents[2]
-            / "data"
-            / "development"
-            / "catalog.json"
+        self._catalog_path = (
+            Path(config.catalog_path).expanduser().absolute()
+            if config.catalog_path
+            else Path(__file__).resolve().parents[2] / "data/development/catalog.json"
         )
+        self._catalog_version: tuple[int, int, int] | None = None
+        self._catalog_error = False
 
-        catalog = load_catalog(catalog_path)
-        engine = DetectionEngine(catalog)
+    async def _refresh_catalog(self) -> None:
+        """Build off the event loop and swap only a complete, stable snapshot."""
+        path = self._catalog_path
+        try:
+            version = await asyncio.to_thread(_catalog_version, path)
+            if version == self._catalog_version:
+                self._catalog_error = False
+                return
+            catalog = await asyncio.to_thread(load_catalog, path)
+            if version != await asyncio.to_thread(_catalog_version, path):
+                raise CatalogError("Catalog changed during loading.")
+        except OSError as error:
+            raise CatalogError("Cannot inspect catalog file.") from error
 
-        self.pipeline = DetectionPipeline(
-            engine=engine,
+        pipeline = DetectionPipeline(
+            engine=DetectionEngine(catalog),
             channel_ids=self.config.discord_monitored_channel_ids,
         )
-
+        self.pipeline = pipeline
+        self._catalog_version = version
+        self._catalog_error = False
         logger.info(
             "Detection catalog loaded: %d songs, %d references",
             len(catalog.songs),
             len(catalog.candidates),
         )
 
+    @tasks.loop(seconds=10.0)
+    async def _watch_catalog(self) -> None:
+        """Keep the last working catalog if a replacement fails validation."""
+        try:
+            await self._refresh_catalog()
+        except CatalogError as error:
+            if not self._catalog_error:
+                logger.warning("Catalog reload failed, retaining active catalog: %s", error)
+            self._catalog_error = True
+
+    async def setup_hook(self) -> None:
+        """Initialize the detection engine before gateway events."""
+        await self._refresh_catalog()
+        if self.config.catalog_path:
+            self._watch_catalog.start()
         logger.info("Detection pipeline initialized")
 
         self._expire_context.start()
@@ -90,6 +123,7 @@ class SingintClient(discord.Client):
 
     async def close(self) -> None:
         """Stop background tasks and release detection resources."""
+        self._watch_catalog.cancel()
         self._expire_context.cancel()
         self._suspend_monitoring()
 
