@@ -145,6 +145,67 @@ class TestStandaloneEvidence(unittest.TestCase):
         with self.assertRaises(FrozenInstanceError):
             evidence.word_count = 100
 
+    def test_distinctive_match_qualifies(self) -> None:
+        """Ensure sufficiently distinctive matches qualify."""
+        evidence = evaluate_standalone(
+            self.candidate.text, self.candidate, self.policy
+        )
+
+        self.assertTrue(evidence.meets_minimum_requirements)
+        self.assertTrue(evidence.distinctiveness.meets_requirements)
+        self.assertTrue(evidence.qualifies_as_standalone)
+
+    def test_common_phrase_disqualified(self) -> None:
+        """Reject common phrases despite perfect similarity."""
+        text = "What are we doing tomorrow?"
+        candidate = replace(self.candidate, text=text)
+        evidence = evaluate_standalone(text, candidate, self.policy)
+
+        self.assertEqual(evidence.match.score, 100.0)
+        self.assertTrue(evidence.meets_minimum_requirements)
+        self.assertTrue(evidence.distinctiveness.is_common_phrase)
+        self.assertFalse(evidence.qualifies_as_standalone)
+
+    def test_repetitive_phrase_disqualified(self) -> None:
+        """Reject repetitive phrases despite sufficient length."""
+        text = "Silver lantern silver lantern silver lantern"
+        candidate = replace(self.candidate, text=text)
+        evidence = evaluate_standalone(text, candidate, self.policy)
+
+        self.assertTrue(evidence.meets_minimum_requirements)
+        self.assertFalse(evidence.distinctiveness.meets_requirements)
+        self.assertFalse(evidence.qualifies_as_standalone)
+
+    def test_short_distinctive_phrase_disqualified(self) -> None:
+        """Ensure diversity cannot override minimum length."""
+        text = "Silver lanterns cross mountains"
+        candidate = replace(self.candidate, text=text)
+        evidence = evaluate_standalone(text, candidate, self.policy)
+
+        self.assertTrue(evidence.distinctiveness.meets_requirements)
+        self.assertFalse(evidence.meets_minimum_requirements)
+        self.assertFalse(evidence.qualifies_as_standalone)
+
+    def test_disabled_suppression_allows_common_phrase(self) -> None:
+        """Respect the policy when common phrase suppression is disabled."""
+        text = "What are we doing tomorrow?"
+        candidate = replace(self.candidate, text=text)
+        policy = replace(self.policy, suppress_common_phrases=False)
+        evidence = evaluate_standalone(text, candidate, policy)
+
+        self.assertTrue(evidence.distinctiveness.is_common_phrase)
+        self.assertTrue(evidence.qualifies_as_standalone)
+
+    def test_normalization_preserves_qualification(self) -> None:
+        """Ensure formatting variations preserve eligibility."""
+        evidence = evaluate_standalone(
+            "SILVER 🎶 LANTERNS CROSS THE SKY!!!",
+            self.candidate,
+            self.policy,
+        )
+
+        self.assertTrue(evidence.qualifies_as_standalone)
+
 
 if __name__ == "__main__":
     unittest.main()

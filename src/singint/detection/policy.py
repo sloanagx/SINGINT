@@ -21,6 +21,9 @@ class DetectionPolicy:
     min_contribution_improvement: float = 5.0
     min_participant_matching_words: int = 2
     resolve_overlapping_matches: bool = True
+    max_alignment_phrase_words: int = 100
+    max_alignment_reference_words: int = 100
+    allow_ambiguous_word_credit: bool = False
 
     def __post_init__(self) -> None:
         """Validate detection policy settings."""
@@ -101,4 +104,19 @@ class DetectionPolicy:
         if not isinstance(self.resolve_overlapping_matches, bool):
             raise ValueError(
                 "Overlap resolution must be a Boolean."
+            )
+
+        if self.max_alignment_phrase_words < 1:
+            raise ValueError(
+                "Maximum alignment phrase words must be positive."
+            )
+
+        if self.max_alignment_reference_words < 1:
+            raise ValueError(
+                "Maximum alignment reference words must be positive."
+            )
+
+        if not isinstance(self.allow_ambiguous_word_credit, bool):
+            raise ValueError(
+                "Ambiguous word credit must be a Boolean."
             )

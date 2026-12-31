@@ -240,6 +240,7 @@ class TestParticipantAggregation(unittest.TestCase):
             author_id=3001,
             message_ids=(1001,),
             matched_word_count=1,
+            confirmed_word_count=1,
             original_score=95.0,
             reduced_score=60.0,
         )
@@ -253,6 +254,7 @@ class TestParticipantAggregation(unittest.TestCase):
             author_id=3001,
             message_ids=(1001,),
             matched_word_count=4,
+            confirmed_word_count=4,
             original_score=95.0,
             reduced_score=93.0,
         )
@@ -266,6 +268,7 @@ class TestParticipantAggregation(unittest.TestCase):
             author_id=3001,
             message_ids=(1001,),
             matched_word_count=2,
+            confirmed_word_count=2,
             original_score=95.0,
             reduced_score=90.0,
         )
@@ -316,6 +319,216 @@ class TestParticipantAggregation(unittest.TestCase):
         )
 
         self.assertEqual(eligible, ())
+
+class TestAmbiguousParticipantEvidence(unittest.TestCase):
+    """Verify ambiguity-aware participant evidence aggregation."""
+
+    def _aggregate(
+        self,
+        fragments: tuple[tuple[int, str], ...],
+        reference: str = "Silver lanterns cross the sky",
+    ) -> tuple[ParticipantEvidence, ...]:
+        """Build and evaluate a controlled conversation."""
+        candidate = LyricCandidate(
+            song=Song("Silver Lanterns", "Example Artist"),
+            text=reference,
+        )
+
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+        messages = tuple(
+            ContextMessage(
+                message_id=1001 + index,
+                channel_id=2001,
+                author_id=author,
+                timestamp=now + timedelta(seconds=index),
+                text=text,
+            )
+            for index, (author, text) in enumerate(fragments)
+        )
+
+        phrase = AssembledPhrase(messages)
+
+        match = ContextualMatch(
+            phrase=phrase,
+            match=match_candidate(phrase.text, candidate),
+        )
+
+        return aggregate_participants(match)
+
+    def test_unambiguous_contributions(self) -> None:
+        participants = self._aggregate((
+            (3001, "Silver lanterns"),
+            (3002, "Cross the sky"),
+        ))
+
+        self.assertEqual(participants[0].confirmed_word_count, 2)
+        self.assertEqual(participants[1].confirmed_word_count, 3)
+
+        for participant in participants:
+            self.assertEqual(participant.ambiguous_word_count, 0)
+
+    def test_competing_authors_receive_no_confirmed_credit(self) -> None:
+        participants = self._aggregate((
+            (3001, "Silver lanterns"),
+            (3002, "Silver lanterns"),
+            (3003, "Cross the sky"),
+        ))
+
+        for participant in participants[:2]:
+            self.assertEqual(participant.confirmed_word_count, 0)
+            self.assertEqual(participant.ambiguous_word_count, 2)
+
+    def test_uncontested_author_retains_credit(self) -> None:
+        participants = self._aggregate((
+            (3001, "Silver lanterns"),
+            (3002, "Silver lanterns"),
+            (3003, "Cross the sky"),
+        ))
+
+        self.assertEqual(participants[2].confirmed_word_count, 3)
+        self.assertEqual(participants[2].ambiguous_word_count, 0)
+
+    def test_same_author_repetition(self) -> None:
+        participants = self._aggregate((
+            (3001, "Silver lanterns"),
+            (3001, "Silver lanterns"),
+            (3001, "Cross the sky"),
+        ))
+
+        self.assertEqual(len(participants), 1)
+        self.assertEqual(participants[0].confirmed_word_count, 5)
+        self.assertEqual(participants[0].ambiguous_word_count, 0)
+
+    def test_innocent_bystander_receives_no_credit(self) -> None:
+        participants = self._aggregate((
+            (3001, "Hey"),
+            (3002, "Silver lanterns"),
+            (3003, "Cross the sky"),
+        ))
+
+        self.assertEqual(participants[0].confirmed_word_count, 0)
+        self.assertEqual(participants[0].ambiguous_word_count, 0)
+
+    def test_repeated_reference_positions(self) -> None:
+        participants = self._aggregate(
+            (
+                (3001, "Silver"),
+                (3002, "Lanterns"),
+            ),
+            reference="Silver silver lanterns",
+        )
+
+        self.assertEqual(participants[0].confirmed_word_count, 0)
+        self.assertEqual(participants[0].ambiguous_word_count, 2)
+        self.assertEqual(participants[1].confirmed_word_count, 1)
+
+    def test_ambiguous_only_participant_rejected(self) -> None:
+        participant = ParticipantEvidence(
+            author_id=3001,
+            message_ids=(1001,),
+            matched_word_count=2,
+            confirmed_word_count=0,
+            ambiguous_word_count=2,
+            original_score=95.0,
+            reduced_score=65.0,
+        )
+
+        self.assertFalse(
+            is_eligible_participant(participant, DetectionPolicy())
+        )
+
+    def test_insufficient_confirmed_words(self) -> None:
+        participant = ParticipantEvidence(
+            author_id=3001,
+            message_ids=(1001,),
+            matched_word_count=3,
+            confirmed_word_count=1,
+            ambiguous_word_count=2,
+            original_score=95.0,
+            reduced_score=65.0,
+        )
+
+        self.assertFalse(
+            is_eligible_participant(participant, DetectionPolicy())
+        )
+
+    def test_sufficient_confirmed_words(self) -> None:
+        participant = ParticipantEvidence(
+            author_id=3001,
+            message_ids=(1001,),
+            matched_word_count=3,
+            confirmed_word_count=3,
+            ambiguous_word_count=0,
+            original_score=95.0,
+            reduced_score=65.0,
+        )
+
+        self.assertTrue(
+            is_eligible_participant(participant, DetectionPolicy())
+        )
+
+    def test_mixed_evidence_with_sufficient_confirmation(self) -> None:
+        participant = ParticipantEvidence(
+            author_id=3001,
+            message_ids=(1001,),
+            matched_word_count=4,
+            confirmed_word_count=2,
+            ambiguous_word_count=2,
+            original_score=95.0,
+            reduced_score=65.0,
+        )
+
+        self.assertTrue(
+            is_eligible_participant(participant, DetectionPolicy())
+        )
+
+    def test_ambiguous_credit_override(self) -> None:
+        policy = DetectionPolicy(allow_ambiguous_word_credit=True)
+
+        participant = ParticipantEvidence(
+            author_id=3001,
+            message_ids=(1001,),
+            matched_word_count=2,
+            confirmed_word_count=0,
+            ambiguous_word_count=2,
+            original_score=95.0,
+            reduced_score=65.0,
+        )
+
+        self.assertTrue(is_eligible_participant(participant, policy))
+
+    def test_ambiguous_credit_cannot_override_improvement(self) -> None:
+        policy = DetectionPolicy(allow_ambiguous_word_credit=True)
+
+        participant = ParticipantEvidence(
+            author_id=3001,
+            message_ids=(1001,),
+            matched_word_count=3,
+            confirmed_word_count=0,
+            ambiguous_word_count=3,
+            original_score=95.0,
+            reduced_score=94.0,
+        )
+
+        self.assertFalse(is_eligible_participant(participant, policy))
+
+    def test_competing_authors_excluded_from_eligibility(self) -> None:
+        participants = self._aggregate((
+            (3001, "Silver lanterns"),
+            (3002, "Silver lanterns"),
+            (3003, "Cross the sky"),
+        ))
+
+        policy = DetectionPolicy()
+
+        eligible = [
+            participant.author_id
+            for participant in participants
+            if is_eligible_participant(participant, policy)
+        ]
+
+        self.assertEqual(eligible, [3003])
 
 if __name__ == "__main__":
     unittest.main()

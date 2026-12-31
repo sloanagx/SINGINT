@@ -2,8 +2,11 @@
 
 from dataclasses import dataclass
 
-from singint.detection.alignment import align_words
-
+from singint.detection.alignment import (
+    AttributionStatus,
+    align_words,
+    classify_reference_words,
+)
 from singint.detection.contextual_matcher import ContextualMatch
 from singint.detection.matcher import match_candidate
 from singint.detection.policy import DetectionPolicy
@@ -65,6 +68,8 @@ class ParticipantEvidence:
     matched_word_count: int
     original_score: float
     reduced_score: float
+    confirmed_word_count: int = 0
+    ambiguous_word_count: int = 0
 
     @property
     def improvement(self) -> float:
@@ -74,11 +79,16 @@ class ParticipantEvidence:
 
 def aggregate_participants(
     contextual_match: ContextualMatch,
+    policy: DetectionPolicy | None = None,
 ) -> tuple[ParticipantEvidence, ...]:
     """Aggregate contextual evidence by individual author."""
     messages = contextual_match.phrase.messages
     candidate = contextual_match.match.candidate
-    alignments = align_words(contextual_match)
+    alignments = align_words(contextual_match, policy)
+    classifications = classify_reference_words(
+        contextual_match,
+        policy,
+    )
     participants: list[ParticipantEvidence] = []
 
     for author_id in dict.fromkeys(message.author_id for message in messages):
@@ -89,6 +99,19 @@ def aggregate_participants(
         )
         matched_word_count = sum(
             1 for alignment in alignments if alignment.author_id == author_id
+        )
+        confirmed_word_count = sum(
+            1
+            for item in classifications
+            if item.status == AttributionStatus.CONFIRMED
+            and author_id in item.possible_author_ids
+        )
+
+        ambiguous_word_count = sum(
+            1
+            for item in classifications
+            if item.status == AttributionStatus.AMBIGUOUS
+            and author_id in item.possible_author_ids
         )
         remaining_text = " ".join(
             message.text for message in messages if message.author_id != author_id
@@ -101,6 +124,8 @@ def aggregate_participants(
                 matched_word_count=matched_word_count,
                 original_score=contextual_match.match.score,
                 reduced_score=reduced_match.score,
+                confirmed_word_count=confirmed_word_count,
+                ambiguous_word_count=ambiguous_word_count,
             )
         )
 
@@ -110,10 +135,15 @@ def is_eligible_participant(
     participant: ParticipantEvidence,
     policy: DetectionPolicy,
 ) -> bool:
-    """Determine whether individual contribution thresholds are met."""
-    return (
+    """Determine eligibility using conservative attribution rules."""
+    credited_words = (
         participant.matched_word_count
-        >= policy.min_participant_matching_words
+        if policy.allow_ambiguous_word_credit
+        else participant.confirmed_word_count
+    )
+
+    return (
+        credited_words >= policy.min_participant_matching_words
         and participant.improvement
         >= policy.min_contribution_improvement
     )
@@ -123,7 +153,7 @@ def select_eligible_participants(
     policy: DetectionPolicy,
 ) -> tuple[ParticipantEvidence, ...]:
     """Select participants meeting individual evidence thresholds."""
-    participants = aggregate_participants(contextual_match)
+    participants = aggregate_participants(contextual_match, policy)
 
     return tuple(
         participant

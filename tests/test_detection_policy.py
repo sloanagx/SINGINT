@@ -239,5 +239,56 @@ class TestDetectionPolicy(unittest.TestCase):
                         resolve_overlapping_matches=value
                     )
 
+    def test_alignment_policy_defaults(self) -> None:
+        policy = DetectionPolicy()
+
+        self.assertEqual(policy.max_alignment_phrase_words, 100)
+        self.assertEqual(policy.max_alignment_reference_words, 100)
+        self.assertIs(policy.allow_ambiguous_word_credit, False)
+
+    def test_custom_alignment_policy(self) -> None:
+        policy = DetectionPolicy(
+            max_alignment_phrase_words=75,
+            max_alignment_reference_words=150,
+            allow_ambiguous_word_credit=True,
+        )
+
+        self.assertEqual(policy.max_alignment_phrase_words, 75)
+        self.assertEqual(policy.max_alignment_reference_words, 150)
+        self.assertIs(policy.allow_ambiguous_word_credit, True)
+
+    def test_invalid_alignment_phrase_limit(self) -> None:
+        for value in (0, -1):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    DetectionPolicy(
+                        max_alignment_phrase_words=value
+                    )
+
+    def test_invalid_alignment_reference_limit(self) -> None:
+        for value in (0, -1):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    DetectionPolicy(
+                        max_alignment_reference_words=value
+                    )
+
+    def test_invalid_ambiguous_word_credit(self) -> None:
+        for value in ("true", "false", 1, 0, None):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    DetectionPolicy(
+                        allow_ambiguous_word_credit=value
+                    )
+
+    def test_minimum_alignment_limits(self) -> None:
+        policy = DetectionPolicy(
+            max_alignment_phrase_words=1,
+            max_alignment_reference_words=1,
+        )
+
+        self.assertEqual(policy.max_alignment_phrase_words, 1)
+        self.assertEqual(policy.max_alignment_reference_words, 1)
+
 if __name__ == "__main__":
     unittest.main()
