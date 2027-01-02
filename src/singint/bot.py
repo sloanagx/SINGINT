@@ -413,13 +413,12 @@ class SingintClient(discord.Client):
             candidate = result.match.candidate
             logger.info(
                 "Potential singing detected | type=%s | channel=%d | "
-                "song=%s | artist=%s | line=%d | similarity=%.2f | participants=%d",
+                "song=%s | artist=%s | lines=%s | similarity=%.2f | participants=%d",
                 result.detection_type.value,
                 result.channel_id,
                 candidate.song.title,
                 candidate.song.artist,
-                candidate.line_index + 1,
-                result.match.score,
+                ",".join(map(str, result.matching_line_numbers)),                result.match.score,
                 len(result.participant_ids),
             )
             try:

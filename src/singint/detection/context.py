@@ -26,6 +26,8 @@ class ContextBuffer:
             maxlen=policy.max_buffered_messages
         )
 
+        self._completed_message_id: int | None = None
+
     def expire(self, now: datetime | None = None) -> None:
         """Remove messages outside the configured context window."""
         if now is None:
@@ -75,6 +77,11 @@ class ContextBuffer:
         self._messages.append(message)
         return True
 
+    def mark_completed(self) -> None:
+        """Mark all current messages as completed evidence."""
+        if self._messages:
+            self._completed_message_id = self._messages[-1].message_id
+
     def snapshot(
         self,
         now: datetime | None = None,
@@ -83,6 +90,23 @@ class ContextBuffer:
         self.expire(now)
         return tuple(self._messages)
 
+    def active_snapshot(
+        self,
+        now: datetime | None = None,
+    ) -> tuple[ContextMessage, ...]:
+        """Return messages received after the last completed detection."""
+        messages = self.snapshot(now)
+
+        if self._completed_message_id is None:
+            return messages
+
+        for index, message in enumerate(messages):
+            if message.message_id == self._completed_message_id:
+                return messages[index + 1:]
+
+        return messages
+
     def clear(self) -> None:
-        """Immediately discard all buffered messages."""
+        """Immediately discard all buffered messages and boundaries."""
         self._messages.clear()
+        self._completed_message_id = None

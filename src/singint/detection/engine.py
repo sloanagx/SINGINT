@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from singint.detection.attribution import (
     ParticipantEvidence,
+    all_fragments_contribute,
     select_eligible_participants,
 )
 from singint.detection.assembler import assemble_phrases
@@ -87,8 +88,14 @@ class DetectionEngine:
                 hits.append((index, ContextualMatch(phrase, match)))
         hits.sort(key=lambda hit: (hit[0], -hit[1].match.score))
 
+        validated_matches = tuple(
+            match
+            for _, match in hits
+            if all_fragments_contribute(match, self.policy)
+        )
+
         resolved = resolve_overlaps(
-            tuple(match for _, match in hits),
+            validated_matches,
             self.policy,
         )
 

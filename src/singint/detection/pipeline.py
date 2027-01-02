@@ -1,12 +1,13 @@
 """Live message detection pipeline for SINGINT."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
 
 from singint.detection.context import ContextBuffer
 from singint.detection.engine import DetectionEngine
 from singint.detection.models import ContextMessage, MatchResult
+from singint.detection.normalizer import normalize_text
 
 
 class DetectionType(Enum):
@@ -26,7 +27,71 @@ class DetectionResult:
     channel_id: int
     message_ids: tuple[int, ...]
     participant_ids: frozenset[int]
+    matching_line_indices: tuple[int, ...] = ()
 
+    def __post_init__(self) -> None:
+        """Preserve the original reference position by default."""
+        if not self.matching_line_indices:
+            object.__setattr__(
+                self,
+                "matching_line_indices",
+                (self.match.candidate.line_index,),
+            )
+
+    @property
+    def matching_line_numbers(self) -> tuple[int, ...]:
+        """Return human-readable, one-based reference positions."""
+        return tuple(
+            index + 1 for index in self.matching_line_indices
+        )
+
+def consolidate_detections(
+    results: tuple[DetectionResult, ...],
+) -> tuple[DetectionResult, ...]:
+    """Combine repeated references supported by identical evidence."""
+    grouped: dict[tuple, list[DetectionResult]] = {}
+
+    for result in results:
+        candidate = result.match.candidate
+
+        key = (
+            candidate.song,
+            normalize_text(candidate.text),
+            result.detection_type,
+            result.channel_id,
+            result.message_ids,
+            result.participant_ids,
+        )
+
+        grouped.setdefault(key, []).append(result)
+
+    consolidated: list[DetectionResult] = []
+
+    for group in grouped.values():
+        strongest = max(
+            group,
+            key=lambda result: result.match.score,
+        )
+
+        indices = tuple(sorted({
+            index
+            for result in group
+            for index in result.matching_line_indices
+        }))
+
+        consolidated.append(
+            replace(
+                strongest,
+                matching_line_indices=indices,
+            )
+        )
+
+    consolidated.sort(
+        key=lambda result: result.match.score,
+        reverse=True,
+    )
+
+    return tuple(consolidated)
 
 class DetectionPipeline:
     """Coordinate authorized channel buffers and detection."""
@@ -78,7 +143,7 @@ class DetectionPipeline:
         }
 
         contextual = self.engine.detect_contextual(
-            buffer.snapshot(now)
+            buffer.active_snapshot(now)
         )
 
         for detection in contextual:
@@ -111,12 +176,12 @@ class DetectionPipeline:
                 )
             )
 
-        results.sort(
-            key=lambda result: result.match.score,
-            reverse=True,
-        )
+        consolidated = consolidate_detections(tuple(results))
 
-        return tuple(results)
+        if any(result.match.score == 100.0 for result in consolidated):
+            buffer.mark_completed()
+
+        return consolidated
 
     def expire(self, now: datetime | None = None) -> None:
         """Remove expired messages from every monitored channel."""

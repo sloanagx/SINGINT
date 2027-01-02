@@ -160,3 +160,20 @@ def select_eligible_participants(
         for participant in participants
         if is_eligible_participant(participant, policy)
     )
+
+def all_fragments_contribute(
+    contextual_match: ContextualMatch,
+    policy: DetectionPolicy,
+) -> bool:
+    """Require every fragment to contribute an aligned word."""
+    alignments = align_words(contextual_match, policy)
+
+    contributing_ids = {
+        alignment.message_id
+        for alignment in alignments
+    }
+
+    return all(
+        message.message_id in contributing_ids
+        for message in contextual_match.phrase.messages
+    )
